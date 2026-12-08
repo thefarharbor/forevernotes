@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: Forever Notes
+## Notes: Modern unified notes & interactive checklists with 10 selectable UI themes, section insertion, drag-and-drop and item hover.
+## Author: You
+## Version: 6.7.0
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+## AddonCompartmentFunc: ForeverNotes_OnAddonCompartmentClick
+## SavedVariables: ForeverNotesDB
+## SavedVariablesPerCharacter: ForeverNotesCharDB
+
+# Embedded Libraries
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
+# Addon Modules
+Locales.lua
+Themes.lua
+Core.lua
+UI.lua
+Minimap.lua

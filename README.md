@@ -4,7 +4,7 @@ Forever Notes is a clean, lightweight in-game notebook and checklist tracker bui
 
 
 
-It allows player to  :
+It allows player to :
 
 - create custom notes within the game which can be character specific or account wide
 - create checklists within the game which can be character specific or account wide

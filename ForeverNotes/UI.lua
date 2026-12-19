@@ -740,6 +740,7 @@ local function SwitchNoteScope(newScope)
     if addItemBox then addItemBox:SetText("") end
     if titleBox then titleBox:ClearFocus() end
     if noteEditBox then noteEditBox:ClearFocus() end
+    if noteScroll then noteScroll:SetVerticalScroll(0) end
     if ns.SyncNoteHtmlOverlay then
         ns.SyncNoteHtmlOverlay()
     end
@@ -895,25 +896,73 @@ local noteScroll = CreateFrame("ScrollFrame", "ForeverNotesFreeformScroll", note
 noteScroll:SetPoint("TOPLEFT", noteView, "TOPLEFT", 4, -2)
 noteScroll:SetPoint("BOTTOMRIGHT", noteView, "BOTTOMRIGHT", -24, 4)
 
-local noteEditBox = CreateFrame("EditBox", nil, noteScroll)
+-- Dedicated ScrollChild container ensures both noteEditBox and noteHtmlView are clipped and scrolled by noteScroll
+local noteScrollChild = CreateFrame("Frame", nil, noteScroll)
+noteScrollChild:SetWidth(345)
+noteScrollChild:SetHeight(320)
+noteScroll:SetScrollChild(noteScrollChild)
+
+local noteEditBox = CreateFrame("EditBox", nil, noteScrollChild)
+noteEditBox:SetPoint("TOPLEFT", noteScrollChild, "TOPLEFT", 0, 0)
 noteEditBox:SetMultiLine(true)
 noteEditBox:SetFontObject(ChatFontNormal)
 noteEditBox:SetWidth(345)
 noteEditBox:SetAutoFocus(false)
 noteEditBox:EnableMouse(true)
-noteScroll:SetScrollChild(noteEditBox)
 
 -- Interactive SimpleHTML overlay shown when note contains hyperlinks and EditBox is not actively focused,
 -- enabling full WoW tooltip hover and click support on items, spells, quests, and enchants inside notes!
-local noteHtmlView = CreateFrame("SimpleHTML", nil, noteScroll)
-noteHtmlView:SetPoint("TOPLEFT", noteEditBox, "TOPLEFT", 0, 0)
+local noteHtmlView = CreateFrame("SimpleHTML", nil, noteScrollChild)
+noteHtmlView:SetPoint("TOPLEFT", noteScrollChild, "TOPLEFT", 0, 0)
 noteHtmlView:SetWidth(345)
 noteHtmlView:SetHeight(320)
+noteHtmlView:SetFrameLevel(noteEditBox:GetFrameLevel() + 2)
 noteHtmlView:SetHyperlinksEnabled(true)
 noteHtmlView:EnableMouse(true)
 noteHtmlView:Hide()
 
 local noteLinkClicked = false
+
+local function GetNoteViewportSize()
+    local scrollW = noteScroll:GetWidth()
+    local scrollH = noteScroll:GetHeight()
+    local w = (scrollW and scrollW > 20) and math.floor(scrollW - 2) or 345
+    local h = (scrollH and scrollH > 20) and math.floor(scrollH) or 320
+    return w, h
+end
+
+local function UpdateNoteScrollChildSize()
+    local scrollW, scrollH = GetNoteViewportSize()
+    noteScrollChild:SetWidth(scrollW)
+    noteEditBox:SetWidth(scrollW)
+
+    local editH = noteEditBox:GetHeight() or 0
+    local targetH = math.max(scrollH, editH + 20)
+
+    if noteHtmlView:IsShown() then
+        noteHtmlView:SetWidth(scrollW)
+        local contentH = (noteHtmlView.GetContentHeight and noteHtmlView:GetContentHeight()) or 0
+        local htmlTargetH = math.max(targetH, contentH + 20)
+        if math.abs((noteHtmlView:GetHeight() or 0) - htmlTargetH) > 1 then
+            noteHtmlView:SetHeight(htmlTargetH)
+        end
+        targetH = htmlTargetH
+    end
+
+    if math.abs((noteScrollChild:GetHeight() or 0) - targetH) > 1 then
+        noteScrollChild:SetHeight(targetH)
+    end
+    if noteScroll.UpdateScrollChildRect then
+        noteScroll:UpdateScrollChildRect()
+    end
+    if noteScroll.GetVerticalScroll and noteScroll.GetVerticalScrollRange then
+        local curScroll = noteScroll:GetVerticalScroll() or 0
+        local maxScroll = noteScroll:GetVerticalScrollRange() or 0
+        if curScroll > maxScroll then
+            noteScroll:SetVerticalScroll(math.max(0, maxScroll))
+        end
+    end
+end
 
 local function EscapeSimpleHtmlText(raw)
     local s = raw or ""
@@ -941,6 +990,12 @@ SyncNoteHtmlOverlay = function()
                 noteHtmlView:SetFont("P", fontFile, fontHeight, fontFlags or "")
             end
         end
+        if noteHtmlView.SetJustifyH then
+            noteHtmlView:SetJustifyH("P", "LEFT")
+        end
+        if noteHtmlView.SetJustifyV then
+            noteHtmlView:SetJustifyV("P", "TOP")
+        end
         local sa = (ns.GetActiveTheme().shadowAlpha ~= nil) and ns.GetActiveTheme().shadowAlpha or 1
         if noteHtmlView.SetShadowColor then
             noteHtmlView:SetShadowColor("P", 0, 0, 0, sa)
@@ -953,14 +1008,31 @@ SyncNoteHtmlOverlay = function()
             end
         end
         noteHtmlView:SetTextColor("P", ns.GetActiveTheme().noteBodyColor[1], ns.GetActiveTheme().noteBodyColor[2], ns.GetActiveTheme().noteBodyColor[3], 1.0)
-        noteHtmlView:SetWidth(noteEditBox:GetWidth() or 345)
-        noteHtmlView:SetHeight(math.max(320, (noteEditBox:GetHeight() or 320) + 20))
-        noteHtmlView:SetText("<html><body><p>" .. EscapeSimpleHtmlText(text) .. "</p></body></html>")
+
+        local scrollW, scrollH = GetNoteViewportSize()
+        noteScrollChild:SetWidth(scrollW)
+        noteEditBox:SetWidth(scrollW)
+        noteHtmlView:SetWidth(scrollW)
+
+        local html = "<html><body><p>" .. EscapeSimpleHtmlText(text) .. "</p></body></html>"
+        local initialH = math.max(scrollH, (noteEditBox:GetHeight() or 0) + 20)
+        noteHtmlView:SetHeight(initialH)
+        noteHtmlView:SetText(html)
         noteEditBox:SetAlpha(0)
         noteHtmlView:Show()
+
+        if noteHtmlView.GetContentHeight then
+            local contentH = noteHtmlView:GetContentHeight() or 0
+            if contentH + 20 > initialH then
+                noteHtmlView:SetHeight(contentH + 20)
+                noteHtmlView:SetText(html)
+            end
+        end
+        UpdateNoteScrollChildSize()
     else
         noteHtmlView:Hide()
         noteEditBox:SetAlpha(1)
+        UpdateNoteScrollChildSize()
     end
 end
 ns.SyncNoteHtmlOverlay = SyncNoteHtmlOverlay
@@ -1000,10 +1072,35 @@ noteEditBox:SetScript("OnEditFocusGained", function()
     GameTooltip:Hide()
     noteHtmlView:Hide()
     noteEditBox:SetAlpha(1)
+    UpdateNoteScrollChildSize()
 end)
 
 noteEditBox:SetScript("OnEditFocusLost", function()
     SyncNoteHtmlOverlay()
+end)
+
+noteEditBox:SetScript("OnSizeChanged", function()
+    UpdateNoteScrollChildSize()
+end)
+
+noteEditBox:SetScript("OnCursorChanged", function(self, x, y, w, h)
+    if not self:HasFocus() then return end
+    UpdateNoteScrollChildSize()
+    local scrollH = noteScroll:GetHeight() or 0
+    if scrollH <= 0 then return end
+    local curScroll = noteScroll:GetVerticalScroll() or 0
+    local cursorTop = math.max(0, -(y or 0))
+    local cursorBottom = cursorTop + (h or 14)
+    if cursorTop < curScroll then
+        noteScroll:SetVerticalScroll(cursorTop)
+    elseif cursorBottom > (curScroll + scrollH) then
+        local maxScroll = (noteScroll.GetVerticalScrollRange and noteScroll:GetVerticalScrollRange()) or 0
+        noteScroll:SetVerticalScroll(math.min(maxScroll, cursorBottom - scrollH))
+    end
+end)
+
+noteScroll:SetScript("OnSizeChanged", function()
+    UpdateNoteScrollChildSize()
 end)
 
 noteScroll:EnableMouse(true)
@@ -1032,6 +1129,7 @@ noteEditBox:SetScript("OnTextChanged", function(self, userInput)
     if current then
         current.body = self:GetText()
     end
+    UpdateNoteScrollChildSize()
 end)
 
 noteEditBox:SetScript("OnEscapePressed", function(self)
@@ -2031,6 +2129,7 @@ RefreshUI = function()
             ns.state.draggingIdx = nil
             addItemBox:SetText("")
             store.selected = i
+            noteScroll:SetVerticalScroll(0)
             RefreshUI()
         end)
         btn:Show()
@@ -2136,6 +2235,7 @@ newNoteBtn:SetScript("OnClick", function()
     ns.state.draggingIdx = nil
     addItemBox:SetText("")
     store.selected = count
+    noteScroll:SetVerticalScroll(0)
     RefreshUI()
     titleBox:SetFocus()
     titleBox:HighlightText()
@@ -2176,6 +2276,7 @@ delTabBtn:SetScript("OnClick", function()
             store.selected = #store.notes
         end
     end
+    noteScroll:SetVerticalScroll(0)
     RefreshUI()
 end)
 
